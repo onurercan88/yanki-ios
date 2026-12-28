@@ -1,0 +1,55 @@
+# Builds the Xcode project that Unity exported on Windows. Started by hand or by Tools/ios/publish.ps1, never by a push:
+# Mac minutes are limited.
+name: iOS
+run-name: ${{ inputs.mode }} of ${{ inputs.export }}
+on:
+  workflow_dispatch:
+    inputs:
+      export:
+        description: Release that holds the Xcode project
+        required: true
+      mode:
+        description: check = compile only, testflight = sign and send to App Store Connect
+        type: choice
+        options: [check, testflight]
+        default: check
+permissions:
+  contents: read
+concurrency:
+  group: ios
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      EXPORT: ${{ inputs.export }}
+      MODE: ${{ inputs.mode }}
+      BUILD_NUMBER: ${{ github.run_number }}
+      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+      TEAM_ID: ${{ vars.TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the Xcode project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$EXPORT" --repo "$GITHUB_REPOSITORY" --pattern 'xcode.tar.gz' --output xcode.tar.gz
+          mkdir project
+          tar -xzf xcode.tar.gz -C project
+          rm xcode.tar.gz
+      - name: Compile
+        run: bash build.sh archive
+      - name: Sign and send to TestFlight
+        if: inputs.mode == 'testflight'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash build.sh upload
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: logs
+          retention-days: 14
