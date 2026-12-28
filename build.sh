@@ -22,18 +22,13 @@ open() {
 
 seal() { tar -czf - logs | crypt -e -out logs.enc; }
 
-# Prints the lines that matter and keeps the rest in a file.
+# Keeps everything a command says for the encrypted logs. Compilers quote the game's code and signing names the owner of the
+# account, so only the outcome is shown.
 run() {
-  local name="$1" log="logs/$1.log"; shift
-  local status=0
-  "$@" > "$log" 2>&1 || status=$?
-  if [ "$name" = upload ]; then
-    # Signing names the owner of the account: only the encrypted log may.
-    if [ $status -eq 0 ]; then echo "sent to App Store Connect"; else echo "error: signing or sending failed, read the logs with Tools/ios/logs.ps1"; fi
-    return $status
-  fi
-  grep -E "(^|[^a-z])(fatal )?error:|\*\* .* \*\*" "$log" | sort -u | head -60 || true
-  if [ $status -ne 0 ]; then echo "--- end of $log"; tail -60 "$log"; fi
+  local name="$1" status=0; shift
+  "$@" > "logs/$name.log" 2>&1 || status=$?
+  if [ $status -eq 0 ]; then echo "$name: done"
+  else echo "error: $name failed ($status), $(grep -cE '(^|[^a-z])error:' "logs/$name.log" || true) error lines. Read them with Tools/ios/logs.ps1"; fi
   return $status
 }
 
@@ -69,9 +64,7 @@ archive() {
     -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -derivedDataPath derived \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
   local app; app=$(ls -d "$ARCHIVE"/Products/Applications/*.app)
-  echo "--- warnings about our own code"
-  grep -E "Yanki[A-Za-z]*\.mm.*warning:" logs/archive.log | sort -u || echo none
-  echo "--- the app"
+  echo "warnings in our own plug-ins: $(grep -cE 'Yanki[A-Za-z]*\.mm.*warning:' logs/archive.log || true)"
   /usr/libexec/PlistBuddy -c "Print" "$app/Info.plist" | tee logs/info.txt | grep -E "CFBundleIdentifier|CFBundleVersion|CFBundleShortVersion|MinimumOSVersion|DTXcode |DTSDKName"
   du -sm "$app" "$app"/* | sort -rn | sed -n 1,12p | tee logs/size.txt
   find "$app" -name '*.xcprivacy'
