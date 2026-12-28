@@ -1,5 +1,4 @@
-# Builds the Xcode project that Unity exported on Windows. Started by hand or by Tools/ios/publish.ps1, never by a push:
-# Mac minutes are limited.
+# Builds the Xcode project that Unity exported on Windows. Started by hand or by publish.ps1, never by a push or a pull request.
 name: iOS
 run-name: ${{ inputs.mode }} of ${{ inputs.export }}
 on:
@@ -25,8 +24,8 @@ jobs:
       EXPORT: ${{ inputs.export }}
       MODE: ${{ inputs.mode }}
       BUILD_NUMBER: ${{ github.run_number }}
-      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
-      TEAM_ID: ${{ vars.TEAM_ID }}
+      BUNDLE_ID: ${{ secrets.BUNDLE_ID }}
+      TEAM_ID: ${{ secrets.TEAM_ID }}
     steps:
       - uses: actions/checkout@v7
       - name: Is everything there to sign with
@@ -39,11 +38,10 @@ jobs:
       - name: Get the Xcode project
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
         run: |
-          gh release download "$EXPORT" --repo "$GITHUB_REPOSITORY" --pattern 'xcode.tar.gz' --output xcode.tar.gz
-          mkdir project
-          tar -xzf xcode.tar.gz -C project
-          rm xcode.tar.gz
+          gh release download "$EXPORT" --repo "$GITHUB_REPOSITORY" --pattern xcode.enc --output xcode.enc
+          bash build.sh open
       - name: Compile
         run: bash build.sh archive
       - name: Sign and send to TestFlight
@@ -53,10 +51,15 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: bash build.sh upload
+      - name: Encrypt the logs
+        if: always()
+        env:
+          EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
+        run: bash build.sh seal
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: logs
-          path: logs
+          path: logs.enc
           retention-days: 14

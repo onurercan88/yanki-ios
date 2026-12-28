@@ -1,5 +1,8 @@
 #!/bin/bash
-# ready: is everything there that the upload needs? Asked first, because compiling takes most of the minutes.
+# The repository is public so that the Mac costs nothing. The game is not: it comes in encrypted (EXPORT_KEY) and the logs leave
+# encrypted. Whatever is printed here can be read by everybody, so nothing about the Apple account may be printed.
+# open: decrypts and unpacks the project. seal: packs and encrypts the logs.
+# ready: is everything there that the upload needs? Asked first, because compiling takes most of the time.
 # archive: compiles the exported project without signing. upload: signs that archive and sends it to App Store Connect.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -7,11 +10,28 @@ mkdir -p logs
 ARCHIVE="$PWD/Yanki.xcarchive"
 PLACEHOLDER=com.yankigame.echorun
 
+crypt() { openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -pass env:EXPORT_KEY "$@"; }
+
+open() {
+  : "${EXPORT_KEY:?the secret EXPORT_KEY is not set: publish.ps1 does that}"
+  mkdir project
+  crypt -d -in xcode.enc | tar -xzf - -C project
+  rm xcode.enc
+  ls project | head -40
+}
+
+seal() { tar -czf - logs | crypt -e -out logs.enc; }
+
 # Prints the lines that matter and keeps the rest in a file.
 run() {
-  local log="logs/$1.log"; shift
+  local name="$1" log="logs/$1.log"; shift
   local status=0
   "$@" > "$log" 2>&1 || status=$?
+  if [ "$name" = upload ]; then
+    # Signing names the owner of the account: only the encrypted log may.
+    if [ $status -eq 0 ]; then echo "sent to App Store Connect"; else echo "error: signing or sending failed, read the logs with Tools/ios/logs.ps1"; fi
+    return $status
+  fi
   grep -E "(^|[^a-z])(fatal )?error:|\*\* .* \*\*" "$log" | sort -u | head -60 || true
   if [ $status -ne 0 ]; then echo "--- end of $log"; tail -60 "$log"; fi
   return $status
@@ -55,7 +75,6 @@ archive() {
   /usr/libexec/PlistBuddy -c "Print" "$app/Info.plist" | tee logs/info.txt | grep -E "CFBundleIdentifier|CFBundleVersion|CFBundleShortVersion|MinimumOSVersion|DTXcode |DTSDKName"
   du -sm "$app" "$app"/* | sort -rn | sed -n 1,12p | tee logs/size.txt
   find "$app" -name '*.xcprivacy'
-  xcrun nm -gU "$app"/Frameworks/UnityFramework.framework/UnityFramework 2>/dev/null | grep -i "yanki" | head || true
 }
 
 upload() {
