@@ -28,7 +28,14 @@ jobs:
       BUNDLE_ID: ${{ vars.BUNDLE_ID }}
       TEAM_ID: ${{ vars.TEAM_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: Is everything there to sign with
+        if: inputs.mode == 'testflight'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash build.sh ready
       - name: Get the Xcode project
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,7 +55,7 @@ jobs:
         run: bash build.sh upload
       - name: Keep the logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: logs
           path: logs

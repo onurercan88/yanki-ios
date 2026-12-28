@@ -1,4 +1,5 @@
 #!/bin/bash
+# ready: is everything there that the upload needs? Asked first, because compiling takes most of the minutes.
 # archive: compiles the exported project without signing. upload: signs that archive and sends it to App Store Connect.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,6 +15,21 @@ run() {
   grep -E "(^|[^a-z])(fatal )?error:|\*\* .* \*\*" "$log" | sort -u | head -60 || true
   if [ $status -ne 0 ]; then echo "--- end of $log"; tail -60 "$log"; fi
   return $status
+}
+
+ready() {
+  local name missing=
+  for name in TEAM_ID BUNDLE_ID ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID; do
+    if [ -z "${!name:-}" ]; then missing="$missing $name"; fi
+  done
+  if [ -n "$missing" ]; then echo "error: not set in Settings > Secrets and variables > Actions:$missing"; exit 1; fi
+  case "$ASC_KEY_P8" in
+    *"BEGIN PRIVATE KEY"*"END PRIVATE KEY"*) ;;
+    *) echo "error: ASC_KEY_P8 must be the whole text of the .p8 file, with its BEGIN and END lines"; exit 1 ;;
+  esac
+  if [[ ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then echo "error: TEAM_ID must be the ten characters of the membership page"; exit 1; fi
+  if [[ ! "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]]; then echo "error: BUNDLE_ID may hold letters, digits, dots and hyphens only"; exit 1; fi
+  echo "everything is there"
 }
 
 archive() {
@@ -37,14 +53,14 @@ archive() {
   grep -E "Yanki[A-Za-z]*\.mm.*warning:" logs/archive.log | sort -u || echo none
   echo "--- the app"
   /usr/libexec/PlistBuddy -c "Print" "$app/Info.plist" | tee logs/info.txt | grep -E "CFBundleIdentifier|CFBundleVersion|CFBundleShortVersion|MinimumOSVersion|DTXcode |DTSDKName"
-  du -sm "$app" "$app"/* | sort -rn | head -12 | tee logs/size.txt
+  du -sm "$app" "$app"/* | sort -rn | sed -n 1,12p | tee logs/size.txt
   find "$app" -name '*.xcprivacy'
   xcrun nm -gU "$app"/Frameworks/UnityFramework.framework/UnityFramework 2>/dev/null | grep -i "yanki" | head || true
 }
 
 upload() {
-  : "${TEAM_ID:?the repository variable TEAM_ID is not set}"
-  : "${ASC_KEY_P8:?the secret ASC_KEY_P8 is not set}" "${ASC_KEY_ID:?the secret ASC_KEY_ID is not set}" "${ASC_ISSUER_ID:?the secret ASC_ISSUER_ID is not set}"
+  # A test version has the panel that opens every level: App Store Connect must not let it reach the store.
+  local internal=true; case "$EXPORT" in store-*) internal=false ;; esac
   local key="$RUNNER_TEMP/asc.p8"
   trap 'rm -f "$RUNNER_TEMP/asc.p8"' EXIT
   (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$key")
@@ -57,11 +73,16 @@ upload() {
   <key>signingStyle</key><string>automatic</string>
   <key>teamID</key><string>$TEAM_ID</string>
   <key>uploadSymbols</key><true/>
+  <key>testFlightInternalTestingOnly</key><$internal/>
   <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 PLIST
+  local status=0
   run upload xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist options.plist -exportPath out \
-    -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+    -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" || status=$?
+  # What Apple's servers answered is only in here.
+  cp -R "${TMPDIR:-/tmp}"/*.xcdistributionlogs logs/ 2>/dev/null || true
+  return $status
 }
 
 "$1"
