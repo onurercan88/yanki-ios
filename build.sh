@@ -4,6 +4,7 @@
 # open: decrypts and unpacks the project. seal: packs and encrypts the logs.
 # ready: is everything there that the upload needs? Asked first, because compiling takes most of the time.
 # archive: compiles the exported project without signing. upload: signs that archive and sends it to App Store Connect.
+# simulate: compiles the self-playing game for the iPhone simulator and lets it play the parts named in PARTS there.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p logs
@@ -95,6 +96,49 @@ PLIST
   # What Apple's servers answered is only in here.
   cp -R "${TMPDIR:-/tmp}"/*.xcdistributionlogs logs/ 2>/dev/null || true
   return $status
+}
+
+simulate() {
+  if [[ ! "$PARTS" =~ ^[a-z0-9\ ]+$ ]]; then echo "error: parts are names such as: menu testpanel l1 l50"; exit 1; fi
+  xcodebuild -version
+  find project -name '*.sh' -exec chmod +x {} +
+  run compile xcodebuild build -project project/Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath derived ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+  local app; app=$(find derived/Build/Products -maxdepth 2 -name '*.app' -print -quit)
+  local id; id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+  local phone; phone=$(xcrun simctl create yanki "$DEVICE")
+  run boot xcrun simctl bootstatus "$phone" -b
+  run install xcrun simctl install "$phone" "$app"
+  local data; data=$(xcrun simctl get_app_container "$phone" "$id" data)
+  local part failed=0
+  for part in $PARTS; do play "$part" || failed=1; done
+  cp -R ~/Library/Logs/DiagnosticReports logs/crashes 2>/dev/null || true
+  return $failed
+}
+
+# One start of the game, until it ends by itself or time is up. Uses the variables of simulate.
+play() {
+  local part="$1" second=0 to="logs/$1" pid said
+  mkdir -p "$to"
+  xcrun simctl launch --console-pty "$phone" "$id" -tour "$part" -out "$part" -patience 4 > "$to/console.txt" 2>&1 &
+  pid=$!
+  while [ $second -lt 600 ] && kill -0 $pid 2>/dev/null; do
+    # What the phone itself shows, with its notch: the first seconds, then now and then.
+    if [ $second -lt 12 ] || [ $((second % 20)) -eq 0 ]; then
+      xcrun simctl io "$phone" screenshot --type=jpeg --mask=black "$to/phone_$(printf %03d $second).jpg" >/dev/null 2>&1 || true
+    fi
+    sleep 2; second=$((second + 2))
+  done
+  xcrun simctl terminate "$phone" "$id" 2>/dev/null || true
+  kill $pid 2>/dev/null || true
+  cp "$data/Documents/$part"/*.txt "$data/Documents/$part"/save/*.txt "$to/" 2>/dev/null || true
+  local picture
+  for picture in "$data/Documents/$part"/*.png; do
+    if [ -f "$picture" ]; then sips -s format jpeg --resampleHeight 1400 "$picture" --out "$to/$(basename "$picture" .png).jpg" >/dev/null 2>&1 || true; fi
+  done
+  said=$(grep -ho 'DONE failures.*' "$to"/report_*.txt 2>/dev/null || true)
+  echo "$part after $second s: ${said:-did not finish}"
+  [[ "$said" == "DONE failures 0, errors 0"* ]]
 }
 
 "$1"
