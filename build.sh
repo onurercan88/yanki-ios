@@ -120,7 +120,9 @@ simulate() {
 play() {
   local part="$1" second=0 to="logs/$1" pid said
   mkdir -p "$to"
-  xcrun simctl launch --console-pty "$phone" "$id" -tour "$part" -out "$part" -patience 4 > "$to/console.txt" 2>&1 &
+  # The game never sees arguments given to "launch", so they go in its environment.
+  SIMCTL_CHILD_YANKI_TOUR="-tour $part -out $part -patience 4" \
+    xcrun simctl launch --console-pty "$phone" "$id" > "$to/console.txt" 2>&1 &
   pid=$!
   while [ $second -lt 600 ] && kill -0 $pid 2>/dev/null; do
     # What the phone itself shows, with its notch: the first seconds, then now and then.
