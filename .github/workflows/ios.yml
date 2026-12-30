@@ -21,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios
+  group: ios-${{ inputs.mode }}
 jobs:
   build:
     runs-on: macos-26
