@@ -111,9 +111,27 @@ simulate() {
   run install xcrun simctl install "$phone" "$app"
   local data; data=$(xcrun simctl get_app_container "$phone" "$id" data)
   local part failed=0
+  local began; began=$(date '+%Y-%m-%d %H:%M:%S')
   for part in $PARTS; do play "$part" || failed=1; done
+  network "$began" "$(basename "$app" .app)" || failed=1
   cp -R ~/Library/Logs/DiagnosticReports logs/crashes 2>/dev/null || true
   return $failed
+}
+
+# Every connection the game opened since it started, as the phone itself noted them. The privacy policy says there are none.
+# The browser opens a page afterwards: were that not noted either, the empty list of the game would prove nothing.
+network() {
+  local to=logs/network said seen; mkdir -p "$to"
+  xcrun simctl openurl "$phone" https://www.apple.com/ || true
+  sleep 15
+  xcrun simctl spawn "$phone" log show --start "$1" --info --debug --style compact \
+    --predicate 'subsystem == "com.apple.network" OR subsystem == "com.apple.CFNetwork"' > "$to/all.txt" 2>&1 || true
+  # Columns: date, time, kind, process[pid:thread]
+  grep -E " $2\[" "$to/all.txt" > "$to/game.txt" || true
+  grep -E ' (MobileSafari|com\.apple\.WebKit\.Networking)\[' "$to/all.txt" > "$to/browser.txt" || true
+  said=$(wc -l < "$to/game.txt" | tr -d ' '); seen=$(wc -l < "$to/browser.txt" | tr -d ' ')
+  echo "network: $said lines about the game, $seen about the browser"
+  [ "$seen" -gt 0 ] && [ "$said" -eq 0 ]
 }
 
 # One start of the game, until it ends by itself or time is up. Uses the variables of simulate.
@@ -125,6 +143,7 @@ play() {
     xcrun simctl launch --console-pty "$phone" "$id" > "$to/console.txt" 2>&1 &
   pid=$!
   while [ $second -lt 600 ] && kill -0 $pid 2>/dev/null; do
+    lsof -nP -a -i -p "$(pgrep -f "/$(basename "$app")/" | head -1)" >> "$to/sockets.txt" 2>/dev/null || true
     # What the phone itself shows, with its notch: the first seconds, then now and then.
     if [ $second -lt 12 ] || [ $((second % 20)) -eq 0 ]; then
       xcrun simctl io "$phone" screenshot --type=jpeg --mask=black "$to/phone_$(printf %03d $second).jpg" >/dev/null 2>&1 || true
