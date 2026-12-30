@@ -118,32 +118,46 @@ simulate() {
   return $failed
 }
 
-# Every connection the game opened since it started, as the phone itself noted them. The privacy policy says there are none.
-# The browser opens a page afterwards: were that not noted either, the empty list of the game would prove nothing.
+# Whom the game talked to since it started: connections noted by the phone, names looked up, sockets with another end.
+# The privacy policy says there are none. The browser and curl do all of it afterwards: were they not noted either, the
+# empty lists of the game would prove nothing.
 network() {
-  local to=logs/network said seen; mkdir -p "$to"
+  local to=logs/network said seen asked control joined; mkdir -p "$to"
   xcrun simctl openurl "$phone" https://www.apple.com/ || true
+  curl -s -o /dev/null https://www.apple.com/ || true
   sleep 15
   xcrun simctl spawn "$phone" log show --start "$1" --info --debug --style compact \
     --predicate 'subsystem == "com.apple.network" OR subsystem == "com.apple.CFNetwork"' > "$to/all.txt" 2>&1 || true
   # Columns: date, time, kind, process[pid:thread]
-  grep -E " $2\[" "$to/all.txt" > "$to/game.txt" || true
+  # An "activity" is how the system times the start of every app; a connection is noted under other names.
+  grep -E " $2\[" "$to/all.txt" | grep -vF '[com.apple.network:activity]' > "$to/game.txt" || true
   grep -E ' (MobileSafari|com\.apple\.WebKit\.Networking)\[' "$to/all.txt" > "$to/browser.txt" || true
   said=$(wc -l < "$to/game.txt" | tr -d ' '); seen=$(wc -l < "$to/browser.txt" | tr -d ' ')
-  echo "network: $said lines about the game, $seen about the browser"
-  [ "$seen" -gt 0 ] && [ "$said" -eq 0 ]
+  echo "connections: $said lines about the game, $seen about the browser"
+  # The Mac looks names up for the simulator, whichever library asks.
+  sudo log show --start "$1" --info --debug --style compact --predicate 'process == "mDNSResponder"' > "$to/names.txt" 2>&1 || true
+  asked=$(grep -cF "($2)" "$to/names.txt" || true); control=$(grep -cF '(curl)' "$to/names.txt" || true)
+  echo "names: $asked lines about the game, $control about curl"
+  # Unity's library for the simulator is always the one for developers and waits for Unity's editor (UDP, TCP 55000).
+  joined=$(cat logs/*/sockets.txt 2>/dev/null | grep -c -- '->' || true)
+  echo "sockets: $joined with another end, seen in $(cat logs/*/sockets.txt 2>/dev/null | grep -c COMMAND || true) looks"
+  [ "$seen" -gt 0 ] && [ "$control" -gt 0 ] && [ "$said$asked$joined" = 000 ]
 }
 
 # One start of the game, until it ends by itself or time is up. Uses the variables of simulate.
 play() {
-  local part="$1" second=0 to="logs/$1" pid said
+  local part="$1" second=0 to="logs/$1" pid said game
   mkdir -p "$to"
   # The game never sees arguments given to "launch", so they go in its environment.
   SIMCTL_CHILD_YANKI_TOUR="-tour $part -out $part -patience 4" \
     xcrun simctl launch --console-pty "$phone" "$id" > "$to/console.txt" 2>&1 &
   pid=$!
+  while kill -0 $pid 2>/dev/null; do
+    game=$(pgrep -f "/$(basename "$app")/" | head -1 || true)
+    [ -z "$game" ] || lsof -nP -a -i -p "$game" >> "$to/sockets.txt" 2>/dev/null || true
+    sleep 0.3
+  done &
   while [ $second -lt 600 ] && kill -0 $pid 2>/dev/null; do
-    lsof -nP -a -i -p "$(pgrep -f "/$(basename "$app")/" | head -1)" >> "$to/sockets.txt" 2>/dev/null || true
     # What the phone itself shows, with its notch: the first seconds, then now and then.
     if [ $second -lt 12 ] || [ $((second % 20)) -eq 0 ]; then
       xcrun simctl io "$phone" screenshot --type=jpeg --mask=black "$to/phone_$(printf %03d $second).jpg" >/dev/null 2>&1 || true
